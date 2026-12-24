@@ -37,10 +37,13 @@ def _formatear_historial(pares: list[tuple[str, str]]) -> str:
 
 def condense(historial: list[tuple[str, str]], pregunta: str) -> str:
     """Últimos hasta-3 pares (pregunta, respuesta) + pregunta nueva -> query
-    autónoma de retrieval."""
+    autónoma de retrieval. Con historial vacío devuelve la pregunta tal cual
+    sin llamada de red (permite uso 100% offline con modelos locales)."""
+    if not historial:
+        return pregunta
     ventana = historial[-VENTANA:]
     prompt = CONDENSE_PROMPT_PATH.read_text(encoding="utf-8").format(
         historial=_formatear_historial(ventana), pregunta=pregunta,
     )
     respuesta = _cliente().models.generate_content(model=MODELO_CONDENSADOR, contents=prompt)
-    return (respuesta.text or "").strip()
+    return (respuesta.text or "").strip() or pregunta
