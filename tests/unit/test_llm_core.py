@@ -77,3 +77,27 @@ def test_import_does_not_build_a_real_client():
     # exige API key). Los fakes de arriba entran por monkeypatch.setitem, así
     # que fuera de esos tests la caché debe seguir sin clientes reales.
     assert all(isinstance(c, SimpleNamespace) or c is None for c in llm._clientes.values())
+
+
+def test_mlx_strips_closed_and_unclosed_think_blocks(monkeypatch):
+    import sys
+    import types
+    import divefy.llm.mlx_backend as mlx_backend
+
+    fake_tok = SimpleNamespace(
+        apply_chat_template=lambda msgs, add_generation_prompt=True, enable_thinking=False: [1, 2]
+    )
+    monkeypatch.setattr(mlx_backend, "_mlx_load", lambda m: ("fake-model", fake_tok))
+
+    outputs = iter(
+        [
+            "<think>razonamiento interno</think>Respuesta final.",
+            "<think>razonamiento cortado por MAX_TOKENS con 99 metros",
+        ]
+    )
+    fake_mlx_lm = types.ModuleType("mlx_lm")
+    fake_mlx_lm.generate = lambda modelo, tokenizer, prompt, max_tokens: next(outputs)
+    monkeypatch.setitem(sys.modules, "mlx_lm", fake_mlx_lm)
+
+    assert mlx_backend._generate_mlx("qwen9b", "sys", "usr") == "Respuesta final."
+    assert mlx_backend._generate_mlx("qwen9b", "sys", "usr") == ""

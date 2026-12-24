@@ -46,8 +46,11 @@ def _generate_mlx(model: str, system: str, user: str) -> str:
     )
     texto = mlx_generate(modelo, tokenizer, prompt=tokens, max_tokens=MAX_TOKENS)
 
-    # Defensivo: si la plantilla ignoró enable_thinking, fuera el bloque <think>.
-    return re.sub(r"<think>.*?</think>", "", texto, flags=re.DOTALL).strip()
+    # Defensivo: si la plantilla ignoró enable_thinking o se cortó en MAX_TOKENS
+    # dentro de <think>, elimina tanto bloques cerrados como bloques sin cerrar.
+    texto = re.sub(r"<think>.*?</think>", "", texto, flags=re.DOTALL)
+    texto = re.sub(r"<think>.*$", "", texto, flags=re.DOTALL)
+    return texto.strip()
 
 
 # ---------------------------------------------------------------------------

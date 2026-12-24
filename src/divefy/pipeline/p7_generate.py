@@ -8,7 +8,9 @@ estado JSON tras cada etapa (decisión 17).
 
 import json
 import logging
+import re
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import divefy.llm as llm
 from divefy.config import RetrievalConfig
@@ -16,8 +18,6 @@ from divefy.pipeline import p4_vectorstore, p5_retrieve, p7_guardrail
 from divefy.pipeline.p4_indexing import MODELS
 
 logger = logging.getLogger(__name__)
-
-from pathlib import Path
 
 # Dentro del paquete (veto de Adolfo a la decisión 13, 2026-09-07): los prompts
 # son parte de divefy, viajan con él.
@@ -43,11 +43,29 @@ ABSTENTION_TEMPLATE = (
     "planificación usa tu eRDPML u ordenador de buceo."
 )
 
-_AVISO_REINTENTO = (
-    "\n\nAVISO: tu respuesta anterior contenía al menos un número que no aparece "
-    "textual en el contexto. Reescríbela usando SOLO números copiados literalmente "
-    "del contexto, en sus unidades originales — o emite la plantilla de abstención."
+_RE_ABSTENTION_SENTINEL = re.compile(
+    rf"^\s*{re.escape(ABSTENTION_SENTINEL)}[.!¡\"'\s]*$",
+    re.IGNORECASE,
 )
+
+
+def _is_abstention(texto: str) -> bool:
+    stripped = texto.strip()
+    return stripped == ABSTENTION_TEMPLATE or bool(_RE_ABSTENTION_SENTINEL.match(stripped))
+
+
+def _retry_notice(rejected: list[tuple[str, str]], empty: bool) -> str:
+    if empty:
+        return (
+            "\n\nAVISO: tu respuesta anterior estuvo vacía. Responde usando SOLO "
+            f"información del contexto — o responde exactamente con la palabra {ABSTENTION_SENTINEL}."
+        )
+    formatted = ", ".join(f"{num} {unit}" for num, unit in rejected)
+    return (
+        f"\n\nAVISO: tu respuesta anterior contenía cifras sin soporte textual en el contexto "
+        f"({formatted}). Reescríbela usando SOLO números copiados literalmente del contexto, "
+        f"en sus unidades originales — o responde exactamente con la palabra {ABSTENTION_SENTINEL}."
+    )
 
 
 @dataclass(frozen=True)
@@ -86,11 +104,16 @@ def _fetch_chunks(config: RetrievalConfig, pregunta: str) -> tuple[dict, ...]:
     )
 
 
+def _format_chunk(chunk: dict) -> str:
+    meta = chunk.get("metadata") or {}
+    header = f"[{meta.get('corpus', '?')} · {meta.get('titulo', chunk['id'])}]"
+    ctx = (meta.get("contexto") or "").strip()
+    body = f"{ctx}\n{chunk['texto']}" if ctx else chunk["texto"]
+    return f"{header}\n{body}"
+
+
 def _user_prompt(chunks: tuple[dict, ...], pregunta: str) -> str:
-    contexto = "\n\n".join(
-        f"[{chunk['metadata'].get('corpus', '?')} · {chunk['metadata'].get('titulo', chunk['id'])}]\n{chunk['texto']}"
-        for chunk in chunks
-    )
+    contexto = "\n\n".join(_format_chunk(chunk) for chunk in chunks)
     return f"Context:\n{contexto}\n\nQuestion: {pregunta}\n\nAnswer:"
 
 
@@ -114,17 +137,42 @@ def answer(retrieval_config: RetrievalConfig, model, pregunta: str) -> Answer:
     user = _user_prompt(chunks, pregunta)
 
     respuesta = llm.generate(model, system, user)
-    verdict = p7_guardrail.verify(respuesta, _constantes())
+    empty = not respuesta.strip()
+    rejected = [] if empty else p7_guardrail.unverified_pairs(respuesta, chunks=chunks, question=pregunta)
+    verdict = "vacio" if empty else ("reintento" if rejected else "ok")
+
     if verdict != "ok":
-        respuesta = llm.generate(model, system, user + _AVISO_REINTENTO)
-        verdict = p7_guardrail.verify(respuesta, _constantes())
+        logger.info(
+            "guardrail retry (%s) rejected=%s pregunta=%r",
+            verdict,
+            rejected,
+            pregunta,
+        )
+        _log_estado(
+            "guardrail_rejected",
+            {"attempt": 1, "verdict": verdict, "rejected": rejected, "respuesta": respuesta},
+        )
+        respuesta = llm.generate(model, system, user + _retry_notice(rejected, empty))
+        empty = not respuesta.strip()
+        rejected = [] if empty else p7_guardrail.unverified_pairs(respuesta, chunks=chunks, question=pregunta)
+        verdict = "vacio" if empty else ("reintento" if rejected else "ok")
         if verdict != "ok":
-            respuesta = ABSTENTION_TEMPLATE  # abstener_cifra: reincidió
+            logger.info(
+                "guardrail abstain (%s) rejected=%s pregunta=%r",
+                verdict,
+                rejected,
+                pregunta,
+            )
+            _log_estado(
+                "guardrail_rejected",
+                {"attempt": 2, "verdict": verdict, "rejected": rejected, "respuesta": respuesta},
+            )
+            respuesta = ABSTENTION_TEMPLATE  # abstener_cifra: reincidió o respuesta vacía
 
     # El modelo se abstiene con la palabra centinela; se acepta también la
     # plantilla literal (contrato de los tests congelados y del guardarraíl,
     # que abstiene poniendo la plantilla directamente).
-    if respuesta.strip() in (ABSTENTION_SENTINEL, ABSTENTION_TEMPLATE):
+    if _is_abstention(respuesta):
         respuesta = ABSTENTION_TEMPLATE
         abstencion = True
     else:

@@ -192,6 +192,10 @@ def retrieve_scored(
 
     ids = [chunk_id for chunk_id, _ in candidates]
     rows = collection.get(ids=ids)
-    text_by_id = dict(zip(rows["ids"], rows["documents"]))
+    metadatas = rows.get("metadatas") or [None] * len(rows["ids"])
+    text_by_id = {}
+    for row_id, doc, meta in zip(rows["ids"], rows["documents"], metadatas):
+        ctx = ((meta or {}).get("contexto") or "").strip()
+        text_by_id[row_id] = f"{ctx}\n{doc}" if ctx else doc
     pairs = [(chunk_id, text_by_id[chunk_id]) for chunk_id in ids]
     return p6_rerank.rerank_scored(query, pairs, config.k)
