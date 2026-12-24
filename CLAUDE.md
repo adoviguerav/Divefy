@@ -1,6 +1,6 @@
 # Divefy
 
-Copiloto conversacional de seguridad en buceo: un chat (CLI) que responde en ES/EN apoyándose solo en un corpus verificado (US Navy Diving Manual Rev 7 + apuntes PADI propios), construido sobre un banco de experimentos que mide cada pieza del RAG y cada modelo contra un examen propio.
+Copiloto conversacional de seguridad en buceo: una interfaz web local (HTML/CSS/JS servido desde Python stdlib) que responde en ES/EN apoyándose solo en un corpus verificado (US Navy Diving Manual Rev 7 + apuntes PADI propios), construido sobre un banco de experimentos que mide cada pieza del RAG y cada modelo contra un examen propio.
 
 ## Función core
 
@@ -10,30 +10,30 @@ Chat RAG con grounding estricto + banco de experimentos que compara técnicas ×
 
 - Python ≥3.12 con **uv** (`uv sync`, `uv run pytest`).
 - LangChain como librería (sin LangGraph). Chroma como vectorstore (embebido, colección por config).
-- Modelos locales vía **mlx-lm** (Mac Apple Silicon); API vía SDK. Modelos del grid: Sonnet 5, Haiku 4.5, Qwen 3.5 9B/4B.
-- Embeddings: BGE-M3 (base) vs Qwen3-Embedding-0.6B (medido). Reranker: bge-reranker-v2-m3.
-- Enriquecedor de índice: Gemini Flash. Juez de evals: un GPT. Ambos fuera de la ablación.
+- Modelos locales vía **mlx-lm** (Mac Apple Silicon); API vía SDK (`langchain-anthropic`). Modelos del grid: Sonnet 5, Haiku 4.5, Qwen 3.5 9B/4B.
+- Embeddings: Qwen3-Embedding-8B Q8_0 vía Ollama (base ganadora) · BGE-M3 (alternativa ligera) · Qwen3-Embedding-0.6B · OpenAI text-embedding-3-large. Reranker: `bge-reranker-v2-m3`.
+- Enriquecedor de índice y condensador multi-turno: Gemini Flash Lite (`gemini-3.1-flash-lite`). Juez de evals: council de 3 modelos vía `deepeval`. Ambos fuera de la ablación.
 - Observabilidad: LangSmith. Chat: interfaz web local (HTML/CSS/JS sencillo servido desde Python).
 
 ## Estructura
 
 ```
 src/divefy/
-  config.py          # config de experimento, global
-  __main__.py        # Fase 8 — ÚNICO entrypoint (`python -m divefy`): API + precarga + navegador
-  api.py             # Fase 8 — API local stdlib: GET / · /api/options · POST /api/chat · /api/warmup
-  chat.py            # Fase 8 — lógica de un turno (run_turn_full) y precarga; solo librería
-  static/index.html  # Fase 8 — la página (HTML/CSS/JS, un fichero, sin framework)
+  config.py          # RetrievalConfig y RECETA_GANADORA
+  __main__.py        # ÚNICO entrypoint (`python -m divefy`): API + precarga + navegador
+  api.py             # API local stdlib: GET / · /api/options · POST /api/chat · /api/warmup
+  chat.py            # lógica de un turno (run_turn_full) y precarga; solo librería
+  static/index.html  # la página (HTML/CSS/JS, un fichero, sin framework)
+  prompts/           # prompts versionados (generation_v2, condense_v1, judge_v3...)
   pipeline/          # un módulo por fase, prefijo pN_ para que el orden se vea en `ls`:
                      # p1_ingest → p2_chunking → p3_enrich → p4_indexing/p4_vectorstore →
-                     # p5_retrieve → p6_rerank → p7_generate/p7_guardrail
-  evals/             # retrieval_evaluator.py (F5) + llm_evaluator.py (F7) — banco de
-                     # experimentos (config -> fila de métricas)
-  llm/               # Fase 7 — proveedores API + modelos locales (mlx-lm) tras una
-                     # interfaz única que p7_generate.py llama sin saber cuál es cuál;
-                     # vacío hasta tener el segundo backend real
-data/raw/            # fuentes: navy-diving-manual-rev7.pdf + PADI_course/ (apuntes, NO regenerables)
-data/processed/      # salida de ingesta (regenerable)
+                     # p5_retrieve → p6_rerank → p7_generate/p7_guardrail → p8_condense
+  evals/             # retrieval_evaluator.py + llm_evaluator.py + judge.py + results_table.py
+  llm/               # fachada (__init__.py) sobre api.py (Anthropic) + mlx_backend.py (MLX local)
+data/raw/            # fuentes: navy-diving-manual-rev7.pdf + apuntes-buceo.md (NO regenerables)
+data/processed/      # salida de ingesta/chunking/enriquecimiento (versionada para instalar sin re-parsear)
+data/chroma/         # colecciones Chroma (construidas en local, gitignored)
+data/guardrail/      # chuleta de constantes de seguridad (constantes.jsonl)
 data/eval/           # golden dataset (el examen), etiquetas y cachés del eval
 results/             # una fila de métricas por config, nunca se sobreescriben
 docs/                # idea original, limitaciones hardware, modelo de datos

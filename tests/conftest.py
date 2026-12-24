@@ -10,7 +10,12 @@ tests rápidos de tablas la leen. Sin caché, esos tests se saltan con el comand
 que la genera en el mensaje.
 """
 
+import os
 from pathlib import Path
+
+# Evita que transformers lance el hilo no-daemon `Thread-auto_conversion` al cargar
+# modelos HuggingFace en tests, lo que dejaba colgado el cierre de pytest.
+os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
 
 import pymupdf
 import pytest

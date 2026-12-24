@@ -18,7 +18,6 @@ dependencies = [
     "python-dotenv>=1.2.3",
     "rank-bm25>=0.2.2",
     "ranx>=0.3.21",
-    "rich>=14.3.4",
     "sentence-transformers>=6.0.0",
     "transformers>=5.8.1",
 ]
@@ -28,7 +27,7 @@ dev = ["pytest>=8"]
 
 [tool.pytest.ini_options]
 markers = ["slow: corre el parser Docling en vivo sobre el PDF real (minutos, no en el gate rápido)"]
-addopts = "-m 'not slow'"
+addopts = "-m 'not slow' -p no:deepeval"
 
 [build-system]
 requires = ["hatchling"]
